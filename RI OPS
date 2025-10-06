@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>RI Ops</title>
+<style>
+body { margin:0; background:#000; color:#fff; text-align:center; font-family:Arial; overflow:hidden; }
+canvas { display:block; margin:20px auto; border:3px solid #ffd93d; border-radius:8px; background:#000; }
+#score { font-size:20px; margin-top:10px; color:#ffd93d; }
+#lives { font-size:20px; margin-top:5px; color:red; transition: transform 0.2s, opacity 0.2s; }
+button { margin-top:15px; padding:10px 20px; font-size:16px; border:none; border-radius:8px; cursor:pointer; background:#ffd93d; color:#1e1e2f; font-weight:bold; }
+#overlay {
+  position:absolute;top:0;left:0;width:100%;height:100%;
+  background:rgba(0,0,0,0.85); color:#fff;
+  display:flex; justify-content:center; align-items:center; flex-direction:column;
+  font-size:20px;
+}
+#overlay p { margin:5px; }
+</style>
+</head>
+<body>
+<h1>🚀 RI Ops</h1>
+<div id="overlay">
+<p>Use ◀️ and ▶️ to move</p>
+<p>Press SPACE to shoot</p>
+<p>Click "Start Game" to play</p>
+</div>
+<canvas id="gameCanvas" width="600" height="600"></canvas>
+<div id="score">Score: 0</div>
+<div id="lives">❤️❤️❤️</div>
+<button onclick="startGame()">Start Game</button>
+
+<!-- Sound Effects -->
+<audio id="shootSound" src="https://freesound.org/data/previews/41/41535_512123-lq.mp3"></audio>
+<audio id="destroySound" src="https://freesound.org/data/previews/82/82812_102265-lq.mp3"></audio>
+<audio id="powerupSound" src="https://freesound.org/data/previews/320/320181_5260874-lq.mp3"></audio>
+<audio id="gameOverSound" src="https://freesound.org/data/previews/353/353250_512123-lq.mp3"></audio>
+<audio id="winSound" src="https://freesound.org/data/previews/415/415209_512123-lq.mp3"></audio>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const overlay = document.getElementById("overlay");
+
+const shootSound = document.getElementById("shootSound");
+const destroySound = document.getElementById("destroySound");
+const powerupSound = document.getElementById("powerupSound");
+const gameOverSound = document.getElementById("gameOverSound");
+const winSound = document.getElementById("winSound");
+
+let player, bullets, tickets, powerups, particles, stars;
+let score, running, powerActive, powerTimeout, lives, ticketSpeed;
+let spacePressed = false, lastShotTime = 0;
+
+const ticketLabels = { easy: "SiteRemote", medium: "Bad Tuner", critical: "Store Offline" };
+const ticketColors = { easy: "#4caf50", medium: "#ff9800", critical: "#f44336" };
+const ticketTypes = [
+  {type:"easy", points:10},
+  {type:"medium", points:20},
+  {type:"critical", points:50}
+];
+const powerUpTypes = [
+  {name:"coffee", color:"#ffd93d", effect:()=>activatePower("coffee",5000)},
+  {name:"auto", color:"#00e5ff", effect:()=>activatePower("auto",5000)},
+  {name:"allhands", color:"#ff00ff", effect:()=>clearMediumTickets()}
+];
+
+function generateStars(count){
+  stars = [];
+  for(let i=0;i<count;i++){
+    stars.push({x:Math.random()*canvas.width, y:Math.random()*canvas.height, radius:Math.random()*1.5+0.5, speed:Math.random()*0.5+0.2});
+  }
+}
+
+function startGame(){
+  overlay.style.display="none";
+  player = {x:canvas.width/2-20, y:canvas.height-40, w:40, h:20};
+  bullets = []; tickets = []; powerups = []; particles = [];
+  score=0; lives=3; ticketSpeed=0.8; running=true; powerActive=false; spacePressed=false;
+  updateScore(); updateLives(); generateStars(100);
+  spawnTickets(); spawnPowerUps(); requestAnimationFrame(gameLoop);
+}
+
+function spawnTickets(){
+  if(!running) return;
+  const t = ticketTypes[Math.floor(Math.random()*ticketTypes.length)];
+  tickets.push({x:Math.random()*(canvas.width-40), y:0, w:40, h:25, type:t.type, points:t.points, angle:0, colorShift:Math.random()*360, wobble:Math.random()*0.05});
+  setTimeout(spawnTickets, Math.random()*2000+1200);
+}
+
+function spawnPowerUps(){
+  if(!running) return;
+  const p = powerUpTypes[Math.floor(Math.random()*powerUpTypes.length)];
+  powerups.push({x:Math.random()*(canvas.width-20), y:0, w:20, h:20, type:p.name, color:p.color, effect:p.effect});
+  setTimeout(spawnPowerUps, Math.random()*10000+6000);
+}
+
+function shoot(){
+  const now = Date.now();
+  if(now-lastShotTime>200){
+    bullets.push({x:player.x+player.w/2-2,y:player.y,w:4,h:10});
+    shootSound.currentTime=0; shootSound.play();
+    lastShotTime=now;
+  }
+}
+
+function createParticles(x,y,color){
+  for(let i=0;i<15;i++) particles.push({x,y,dx:(Math.random()-0.5)*3,dy:(Math.random()-0.5)*3,radius:Math.random()*3+1,color,life:25});
+}
+
+function update(){
+  if(!running) return;
+  if(spacePressed) shoot();
+
+  // increase ticket speed as score increases
+  ticketSpeed = Math.min(0.8 + Math.floor(score / 100) * 0.1, 3);
+
+  bullets.forEach(b=>b.y-=6); bullets=bullets.filter(b=>b.y>0);
+  tickets.forEach(t=>{ t.y+=ticketSpeed; t.angle+=t.wobble; t.colorShift=(t.colorShift+3)%360; });
+  powerups.forEach(p=>p.y+=ticketSpeed);
+
+  bullets.forEach((b,bi)=>{ tickets.forEach((t,ti)=>{
+    if(b.x<t.x+t.w && b.x+b.w>t.x && b.y<t.y+t.h && b.y+b.h>t.y){
+      score += (powerActive==="coffee"?t.points*2:t.points);
+      updateScore();
+      createParticles(t.x+t.w/2,t.y+t.h/2,ticketColors[t.type]);
+      destroySound.currentTime=0; destroySound.play();
+      tickets.splice(ti,1); bullets.splice(bi,1);
+      if(score>=1000){ winSound.currentTime=0; winSound.play(); endGame("🎉 1000 Points! Congratulations!"); }
+    }
+  });});
+
+  powerups.forEach((p,pi)=>{ 
+    if(player.x<p.x+p.w && player.x+player.w>p.x && player.y<p.y+p.h && player.y+player.h>p.y){
+      p.effect(); powerupSound.currentTime=0; powerupSound.play(); powerups.splice(pi,1);
+    }
+  });
+
+  tickets.forEach((t,ti)=>{
+    if(t.y+t.h>=canvas.height){
+      lives--; animateLives(); updateLives(); tickets.splice(ti,1);
+      if(lives<=0){ gameOverSound.currentTime=0; gameOverSound.play(); endGame("Queue Overloaded! Game Over."); }
+    }
+  });
+
+  if(powerActive==="auto"){
+    tickets = tickets.filter(t=>{
+      if(t.type==="easy"){
+        score+=t.points; updateScore();
+        createParticles(t.x+t.w/2,t.y+t.h/2,ticketColors[t.type]);
+        destroySound.currentTime=0; destroySound.play();
+        if(score>=1000){ winSound.currentTime=0; winSound.play(); endGame("🎉 1000 Points! Congratulations!"); }
+        return false;
+      }
+      return true;
+    });
+  }
+
+  particles.forEach((p,pi)=>{ 
+    p.x+=p.dx; p.y+=p.dy; p.radius+=0.2; p.life--; 
+    if(p.life<=0) particles.splice(pi,1);
+  });
+  stars.forEach(s=>{ s.y+=s.speed; if(s.y>canvas.height) s.y=0; });
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // gradient background
+  const gradient = ctx.createLinearGradient(0,0,canvas.width,canvas.height);
+  gradient.addColorStop(0,"#000"); gradient.addColorStop(1,"#1a1a1a");
+  ctx.fillStyle = gradient; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // stars
+  stars.forEach(s=>{ ctx.beginPath(); ctx.arc(s.x,s.y,s.radius,0,Math.PI*2); ctx.fillStyle="#fff"; ctx.fill(); });
+
+  // player
+  const grad = ctx.createLinearGradient(player.x,player.y,player.x+player.w,player.y+player.h);
+  grad.addColorStop(0,"#ffd93d"); grad.addColorStop(1,"#ff6f61");
+  ctx.fillStyle=grad; ctx.fillRect(player.x,player.y,player.w,player.h);
+
+  // bullets with trail
+  bullets.forEach(b=>{
+    ctx.fillStyle="#fff"; ctx.fillRect(b.x,b.y,b.w,b.h);
+    ctx.fillStyle="rgba(255,255,255,0.3)"; ctx.fillRect(b.x-1,b.y+2,b.w+2,b.h+10);
+  });
+
+  // tickets with glow
+  tickets.forEach(t=>{
+    ctx.save(); ctx.translate(t.x+t.w/2,t.y+t.h/2); ctx.rotate(Math.sin(t.angle)*0.5);
+    ctx.shadowColor=ticketColors[t.type]; ctx.shadowBlur=10;
+    ctx.fillStyle=`hsl(${t.colorShift},100%,50%)`; ctx.fillRect(-t.w/2,-t.h/2,t.w,t.h);
+    ctx.shadowBlur=0;
+    ctx.fillStyle="#fff"; ctx.font="12px Arial"; ctx.fillText(ticketLabels[t.type], -t.w/2,-t.h/2-2); ctx.restore();
+  });
+
+  // powerups
+  powerups.forEach(p=>{
+    ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(p.x+p.w/2,p.y+p.h/2,p.w/2,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#000"; ctx.font="10px Arial"; ctx.fillText(p.type,p.x,p.y-2);
+  });
+
+  // particles
+  particles.forEach(p=>{ ctx.beginPath(); ctx.arc(p.x,p.y,p.radius,0,Math.PI*2); ctx.fillStyle=p.color; ctx.fill(); });
+}
+
+function gameLoop(){ update(); draw(); if(running) requestAnimationFrame(gameLoop); }
+
+function activatePower(type,duration){
+  powerActive=type;
+  if(type==="coffee") ticketSpeed=0.4;
+  clearTimeout(powerTimeout);
+  powerTimeout=setTimeout(()=>{ powerActive=false; ticketSpeed=0.8; }, duration);
+}
+
+function clearMediumTickets(){
+  tickets=tickets.filter(t=>{
+    if(t.type==="medium"){
+      score+=t.points; updateScore();
+      createParticles(t.x+t.w/2,t.y+t.h/2,ticketColors[t.type]);
+      destroySound.currentTime=0; destroySound.play();
+      if(score>=1000){ winSound.currentTime=0; winSound.play(); endGame("🎉 1000 Points! Congratulations!"); }
+      return false;
+    }
+    return true;
+  });
+}
+
+function updateScore(){ document.getElementById("score").innerText=`Score: ${score}`; }
+function updateLives(){ document.getElementById("lives").innerText='❤️'.repeat(lives); }
+
+function animateLives(){
+  const livesEl=document.getElementById("lives");
+  livesEl.style.transform="scale(1.5)"; livesEl.style.opacity="0.5";
+  setTimeout(()=>{ livesEl.style.transform="scale(1)"; livesEl.style.opacity="1"; },200);
+}
+
+function endGame(message){
+  running=false;
+  const img=new Image();
+  img.src='https://realityi.com/wp-content/uploads/2025/04/call-hero-3.png';
+  img.onload=()=>{
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    const scale=Math.min(canvas.width/img.width,canvas.height/img.height)*0.7;
+    const w=img.width*scale,h=img.height*scale;
+    ctx.drawImage(img,(canvas.width-w)/2,(canvas.height-h)/2,w,h);
+    ctx.font='24px Arial'; ctx.fillStyle='#fff';
+    ctx.fillText(message,canvas.width/2-ctx.measureText(message).width/2,canvas.height-30);
+  };
+}
+
+document.addEventListener("keydown", e=>{
+  if(!running) return;
+  if(e.key==="ArrowLeft"&&player.x>0) player.x-=20;
+  if(e.key==="ArrowRight"&&player.x<canvas.width-player.w) player.x+=20;
+  if(e.key===" ") { e.preventDefault(); spacePressed=true; }
+});
+
+document.addEventListener("keyup", e=>{
+  if(e.key===" ") { e.preventDefault(); spacePressed=false; }
+});
+</script>
+</body>
+</html>
